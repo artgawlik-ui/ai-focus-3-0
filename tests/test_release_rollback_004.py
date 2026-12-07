@@ -10,7 +10,6 @@ import sys
 import tarfile
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -22,9 +21,9 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from tests.test_release_rehearsal import OLD, ROOT, stop, wait_for
-from backend.db import Activity, Job, LoginSession, Salon, User
-from backend.meta_models import MetaConversation, MetaMessage, MetaOAuthState, MetaWebhookInbox
-from backend.security import digest
+from backend.db import Activity, Job
+from backend.meta_models import MetaMessage, MetaOAuthState, MetaWebhookInbox
+from tests.fixtures.rollback_004_data import seed
 from scripts.backup import fingerprint
 
 CANDIDATE = '625abddd5002ece8096f7052f9105ca1c59641a5'
@@ -93,35 +92,6 @@ def isolated_004(tmp_path):
         engine.dispose()
         with psycopg.connect(admin, autocommit=True) as db:
             db.execute(sql.SQL('DROP DATABASE {} WITH (FORCE)').format(sql.Identifier(name)))
-
-
-def seed(factory):
-    now = datetime.now(timezone.utc)
-    with factory() as db:
-        for name, role, active in [('owner', 'manager', 1), ('rep', 'sales', 1), ('disabled', 'sales', 0)]:
-            db.add(User(id=name, email=name + '@focus.invalid', name=name, role=role, active=active,
-                        password_hash='unused-existing-session-fixture'))
-            db.flush()
-            db.add(LoginSession(token_hash=digest('synthetic-' + name), user_id=name, csrf='synthetic-csrf',
-                                expires=(now + timedelta(hours=1)).isoformat()))
-        for name in ('owner', 'rep'):
-            db.add(Salon(id=name, owner_id=name, name='Synthetic ' + name, city='Synthetic', dedup_key=name))
-        db.flush()
-        db.add(Job(id='queued-fixture', salon_id='rep', user_id='rep'))
-        db.add(MetaConversation(id='synthetic', account_id='synthetic', peer_id='synthetic'))
-        db.flush()
-        for name, age in [('message-content', 31), ('message-row', 91), ('message-recent', 1)]:
-            db.add(MetaMessage(id=name, conversation_id='synthetic', external_id=name, status='received',
-                               direction='inbound', body_ciphertext='synthetic-ciphertext',
-                               occurred_at=(now - timedelta(days=age)).isoformat()))
-        for name, age, status in [('inbox-payload', 8, 'done'), ('inbox-row', 91, 'done'),
-                                  ('inbox-failed', 91, 'failed'), ('inbox-recent', 1, 'done')]:
-            db.add(MetaWebhookInbox(id=name, dedup_key=name, account_id='synthetic', status=status,
-                                    payload_ciphertext='synthetic-payload',
-                                    processed_at=(now - timedelta(days=age)).isoformat()))
-        db.add(MetaOAuthState(state_hash='expired', nonce_hash='synthetic', session_hash='synthetic',
-                              user_id='owner', expires_at=(now - timedelta(days=1)).isoformat()))
-        db.commit()
 
 
 def group_exists(pid):
@@ -272,19 +242,17 @@ def test_readonly_api_004_preserves_queue_and_fingerprints(tmp_path, isolated_00
     before = fingerprint(url, include_metadata=True)
     assert len(before) == 17
 
-    # Reuse the PR #9 HTTP and DB safeguards. Its actual entrypoint requires 007,
-    # so this harness checks 004 explicitly before running the historical ASGI app.
-    guard = Path(env['PYTHONPATH'])
-    (guard / 'rollback_readonly').with_suffix('.py').write_bytes(subprocess.check_output(
-        ['git', 'show', READONLY_PROFILE + ':scripts/rollback_readonly.py'], cwd=ROOT))
+    # Exercise the shipped 004 guards with the same historical API as the image.
+    for name in ('rollback_readonly_004.py', 'release_selects.py'):
+        shutil.copyfile(ROOT / 'scripts' / name, legacy / 'scripts' / name)
     server = '''
 import os
 import uvicorn
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from rollback_readonly import ReadOnlyAPI, profile
+from scripts.rollback_readonly_004 import create_app
 
-os.environ.update(profile(os.environ))
+app = create_app()
 from backend.db import engine
 with engine.connect() as db:
     assert db.scalar(text("SHOW transaction_read_only")) == 'on'
@@ -295,8 +263,7 @@ with engine.connect() as db:
         assert error.orig.sqlstate == '25006'
     else:
         raise AssertionError('Expected PostgreSQL to refuse the write')
-from backend.main import app
-uvicorn.run(ReadOnlyAPI(app), host='127.0.0.1', port=int(os.environ['PORT']), access_log=False)
+uvicorn.run(app, host='127.0.0.1', port=int(os.environ['PORT']), access_log=False)
 '''
     env = {**env, 'FOCUS_READONLY_ROLLBACK_APPROVED': 'true'}
     with launch(legacy, env, [sys.executable, '-c', server], expected_exit=-signal.SIGTERM) as (client, pid):

@@ -1,0 +1,57 @@
+name: Rollback 004 image smoke
+
+on:
+  push:
+    paths:
+      - '.github/workflows/rollback-004.yml'
+      - 'Dockerfile.rollback-004'
+      - 'scripts/rollback_readonly_004.py'
+      - 'scripts/release_selects.py'
+      - 'tests/rollback_container_004.py'
+      - 'tests/fixtures/rollback_004_data.py'
+      - 'tests/fixtures/rollback_container_004_probe.py'
+  pull_request:
+    paths:
+      - '.github/workflows/rollback-004.yml'
+      - 'Dockerfile.rollback-004'
+      - 'scripts/rollback_readonly_004.py'
+      - 'scripts/release_selects.py'
+      - 'tests/rollback_container_004.py'
+      - 'tests/fixtures/rollback_004_data.py'
+      - 'tests/fixtures/rollback_container_004_probe.py'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build historical API with the 004 read-only entrypoint
+        run: |
+          set -euo pipefail
+          legacy=d15265b26524d594bdbcb4bc6b63fcbc398a1424
+          mkdir -p "$RUNNER_TEMP/rollback-build/scripts" "$RUNNER_TEMP/rollback-fixtures"
+          git archive "$legacy" backend requirements.txt | tar -x -C "$RUNNER_TEMP/rollback-build"
+          git archive "$legacy" migrations alembic.ini | tar -x -C "$RUNNER_TEMP/rollback-fixtures"
+          rm "$RUNNER_TEMP/rollback-build/backend/worker.py"
+          cp scripts/rollback_readonly_004.py scripts/release_selects.py "$RUNNER_TEMP/rollback-build/scripts/"
+          docker build --file Dockerfile.rollback-004 --tag focus-rollback-004:ci \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            --label "focus.rollback.source=$legacy" "$RUNNER_TEMP/rollback-build"
+          docker pull postgres:17
+      - name: Run default image command on isolated synthetic PostgreSQL 17
+        run: |
+          python3 -m tests.rollback_container_004 --image focus-rollback-004:ci \
+            --legacy-dir "$RUNNER_TEMP/rollback-fixtures" --results test-results/rollback-004-image.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rollback-004-image-evidence
+          path: test-results/rollback-004-image.json
