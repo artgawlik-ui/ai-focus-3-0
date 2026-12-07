@@ -265,6 +265,8 @@ def manual_sent(id:str,user=Depends(manager),db=Depends(database)):
     m.status='manual_sent';audit(db,c,user.id,'instagram_manual','Właściciel oświadczył wysłanie ręczne; brak potwierdzenia dostarczenia z API');db.commit();return public_message(m)
 
 def expire_content(db,at=None):
+    from backend.worker_control import retention_allowed
+    if not retention_allowed():return
     at=at or datetime.now(timezone.utc)
     # Preserve minimal message IDs for 90 days, but not content older than 30 days.
     db.execute(update(MetaMessage).where(MetaMessage.occurred_at<(at-timedelta(days=30)).isoformat()).values(body_ciphertext=''))

@@ -15,6 +15,11 @@ def paused():
     return value not in ('false','0','off','no') or PAUSE_FILE.exists()
 
 
+def retention_allowed():
+    # Separate explicit approval; META_ENABLED never grants permission to delete.
+    return os.getenv('DATA_RETENTION_ENABLED','false').strip().lower()=='true' and not paused()
+
+
 def publish(state):
     temporary=None
     try:

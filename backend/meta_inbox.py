@@ -201,10 +201,12 @@ def diagnostics(db,at=None):
 
 def maintenance(db,at=None):
     global _last_alert
+    from backend.worker_control import retention_allowed
     at=at or datetime.now(timezone.utc)
-    db.execute(update(MetaWebhookInbox).where(MetaWebhookInbox.status=='done',MetaWebhookInbox.payload_ciphertext!='',MetaWebhookInbox.processed_at<(at-timedelta(days=7)).isoformat()).values(payload_ciphertext=''))
-    db.execute(delete(MetaWebhookInbox).where(MetaWebhookInbox.status=='done',MetaWebhookInbox.processed_at<(at-timedelta(days=90)).isoformat()))
-    db.commit()
+    if retention_allowed():
+        db.execute(update(MetaWebhookInbox).where(MetaWebhookInbox.status=='done',MetaWebhookInbox.payload_ciphertext!='',MetaWebhookInbox.processed_at<(at-timedelta(days=7)).isoformat()).values(payload_ciphertext=''))
+        db.execute(delete(MetaWebhookInbox).where(MetaWebhookInbox.status=='done',MetaWebhookInbox.processed_at<(at-timedelta(days=90)).isoformat()))
+        db.commit()
     status=diagnostics(db,at)
     if status['warning'] and time.monotonic()-_last_alert>=60:
         log.warning('Inbox requires owner review: pending=%d oldest_pending_seconds=%d failed=%d dead_letter=%d',status['pending']['count'],status['pending']['oldest_age_seconds'],status['failed']['count'],status['dead_letter'])

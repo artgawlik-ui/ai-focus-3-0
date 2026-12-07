@@ -71,12 +71,14 @@ def run_once():
 
 def maintain_meta_once():
     # A missing/invalid optional integration must never starve the CRM queue.
+    from backend.worker_control import paused
+    if paused():return False
     from backend.meta import expire_content,maintain_credentials
     from backend.meta_flags import feature
     from backend.meta_inbox import maintenance
     try:
         with Session() as db:
-            # Retention continues even while ingest/OAuth are disabled.
+            # Destructive retention requires its own approval inside both helpers.
             expire_content(db)
             maintenance(db)
             if feature('oauth'):maintain_credentials(db)
@@ -87,6 +89,8 @@ def maintain_meta_once():
 
 def process_meta_once():
     global _last_meta_monitor
+    from backend.worker_control import paused
+    if paused():return False
     # Existing process/cycle only. Optional integration cannot starve CRM jobs.
     try:
         from backend.meta_inbox import drain_once,maintenance

@@ -65,7 +65,8 @@ def test_roles_approval_manual_status_and_no_send_route():
     webhook(owner,event('stop-mid','Nie kontaktuj się ponownie'))
     assert rep.post('/api/meta/conversations/'+conversation+'/drafts',json={'text':'Szkic'}).status_code==409
 
-def test_window_retention_and_no_replay_of_old_events():
+def test_window_retention_and_no_replay_of_old_events(monkeypatch):
+    monkeypatch.setenv('DATA_RETENTION_ENABLED','true')
     c=client();data=event();data['entry'][0]['messaging'][0]['timestamp']=int((datetime.now(timezone.utc)-timedelta(hours=25)).timestamp()*1000)
     webhook(c,data);conversation=cid(c)
     assert not c.get('/api/meta/conversations').json()[0]['standard_window_open']
@@ -199,7 +200,8 @@ def test_broken_optional_meta_config_does_not_starve_crm_jobs(monkeypatch):
     assert run_once()
     assert c.get('/api/agent/jobs').json()[0]['status']=='completed'
 
-def test_retention_continues_with_feature_disabled(monkeypatch):
+def test_approved_retention_continues_with_feature_disabled(monkeypatch):
+    monkeypatch.setenv('DATA_RETENTION_ENABLED','true')
     from backend.worker import maintain_meta_once
     c=client();webhook(c,event())
     with Session() as db:

@@ -153,6 +153,7 @@ def test_atomic_processing_rollback_retries_dead_letter(monkeypatch):
 
 
 def test_owner_diagnostics_and_approved_retention(monkeypatch,caplog):
+    monkeypatch.setenv('DATA_RETENTION_ENABLED','true')
     c=client();persist(event());drain_once()
     assert c.get('/api/meta/inbox/diagnostics').status_code==200
     assert client('rep1').get('/api/meta/inbox/diagnostics').status_code==403
@@ -278,7 +279,8 @@ def test_stale_invalid_result_cannot_revoke_new_oauth_ciphertext(monkeypatch):
     with Session() as db:assert not db.get(MetaCredential,'90001').revoked
 
 
-def test_failed_inbox_payload_preserved_for_owner_review():
+def test_failed_inbox_payload_preserved_for_owner_review(monkeypatch):
+    monkeypatch.setenv('DATA_RETENTION_ENABLED','true')
     persist(event());at=datetime.now(timezone.utc)
     with Session() as db:
         row=db.scalar(select(MetaWebhookInbox));row.status='failed';row.dead_letter=1;row.created_at=(at-timedelta(days=91)).isoformat();db.commit();maintenance(db,at)
