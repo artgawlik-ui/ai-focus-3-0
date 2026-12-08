@@ -373,9 +373,22 @@ def discovery(city:str=Query(min_length=2,max_length=80),radius_km:float|None=Qu
     query=f'[out:json][timeout:20];area["name"={city_json}]["boundary"="administrative"]["admin_level"~"6|7|8"]->.a;nwr["shop"="hairdresser"](area.a);out center tags 40;'
     try:
         result=httpx.post('https://overpass-api.de/api/interpreter',data={'data':query},timeout=30,headers={'User-Agent':'AiFocus3/3.0 CRM public-business-research'})
-        result.raise_for_status(); elements=result.json().get('elements',[])
-    except Exception: raise HTTPException(503,'Wyszukiwarka OSM chwilowo niedostępna; spróbuj później')
-    return {'source':'© OpenStreetMap contributors, ODbL','items':[{'name':e.get('tags',{}).get('name','Salon bez nazwy'),'city':city,'address':' '.join(filter(None,[e.get('tags',{}).get('addr:street'),e.get('tags',{}).get('addr:housenumber')])),'phone':e.get('tags',{}).get('phone',''),'source_url':f'https://www.openstreetmap.org/{e["type"]}/{e["id"]}'} for e in elements]}
+        result.raise_for_status()
+        data=result.json()
+        if not isinstance(data,dict) or not isinstance(data.get('elements'),list) or data.get('remark'):
+            raise ValueError('Incomplete OSM response')
+    except (httpx.HTTPError,ValueError):
+        raise HTTPException(503,'Wyszukiwarka OSM chwilowo niedostępna; spróbuj później') from None
+    items=[]
+    for row in data['elements'][:40]:
+        if not isinstance(row,dict):continue
+        kind,identity,tags=row.get('type'),row.get('id'),row.get('tags',{})
+        if kind not in ('node','way','relation') or type(identity)!=int or identity<=0 or not isinstance(tags,dict):continue
+        def field(name):
+            value=tags.get(name,'')
+            return value if isinstance(value,str) else ''
+        items.append({'name':field('name') or 'Salon bez nazwy','city':city,'address':' '.join(filter(None,[field('addr:street'),field('addr:housenumber')])),'phone':field('phone'),'source_url':f'https://www.openstreetmap.org/{kind}/{identity}'})
+    return {'source':'© OpenStreetMap contributors, ODbL','items':items}
 
 @app.post('/api/auth/password')
 def password_change(payload:PasswordIn,request:Request,user=Depends(current),db=Depends(database)):
