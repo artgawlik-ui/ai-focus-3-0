@@ -316,7 +316,16 @@ def dashboard(days:int=Query(30,ge=1,le=366),user=Depends(current),db=Depends(da
     activities=list(db.scalars(select(Activity).where(Activity.salon_id.in_(ids),Activity.created_at>=cutoff)))
     pipeline={stage:sum(s.stage==stage for s in salons) for stage in ['new','contacted','discovery','offer','negotiation','won','lost']}
     weights={'new':.05,'contacted':.1,'discovery':.25,'offer':.5,'negotiation':.75,'won':1,'lost':0}
-    due=[serial(s) for s in salons if s.next_contact and s.next_contact<=date.today().isoformat() and s.status!='do_not_contact']
+    # A recorded refusal still applies when the Meta integration is switched off.
+    from backend.meta_models import MetaConversation
+    recorded_optout = select(MetaConversation.id).where(
+        MetaConversation.salon_id == Salon.id, MetaConversation.opted_out == 1
+    ).exists()
+    due_query = scope(select(Salon).where(
+        Salon.next_contact != '', Salon.next_contact <= date.today().isoformat(),
+        Salon.status != 'do_not_contact', ~recorded_optout,
+    ), user)
+    due = [serial(s) for s in db.scalars(due_query)]
     return {'total':len(salons),'active':sum(s.status=='active' for s in salons),'potential':sum(s.potential for s in salons),'weighted_forecast':round(sum(s.potential*weights[s.stage] for s in salons)),'forecast_note':'Model orientacyjny: stałe wagi etapów, bez danych zamówień. Potencjał miesięczny w PLN.','pipeline':pipeline,'activities':len(activities),'days':days,'conversion':round(100*pipeline['won']/max(1,pipeline['won']+pipeline['lost']),1),'follow_ups':due,'team':[{'name':u.name,'salons':sum(s.owner_id==u.id for s in salons),'activities':sum(a.user_id==u.id for a in activities)} for u in db.scalars(select(User).where(User.active==1))] if user.role=='manager' else []}
 @app.get('/api/integrations')
 def integrations(user=Depends(current),db=Depends(database)):
