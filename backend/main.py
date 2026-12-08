@@ -14,6 +14,7 @@ from backend.security import database, current, manager, digest, expires, secure
 from backend.schemas import *
 from backend.discovery import enabled as radius_discovery_enabled
 from backend.visit_planner import enabled as visit_planner_enabled
+from backend.worker_control import paused as agent_processing_paused
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger('focus')
@@ -337,7 +338,7 @@ def integrations(user=Depends(current),db=Depends(database)):
         try:
             require_config('diagnostics');meta.update(connected=bool(credentials(db)),mode='development')
         except HTTPException:meta['mode']='needs_configuration'
-    return {'sales_workflow':{'enabled':__import__('backend.sales_workflow',fromlist=['enabled']).enabled(),'outbound':False},'instagram':meta,'google_calendar':{'connected':False,'mode':'manual_link','local_planner_enabled':visit_planner_enabled()},'livespace':{'connected':False,'mode':'adapter_schema_ready'},'agent':{'mode':'openai' if os.getenv('AI_PAID_PROCESSING_APPROVED','false').lower()=='true' and os.getenv('OPENAI_API_KEY') else 'rules','qualification_enabled':os.getenv('AGENT_V2_ENABLED','false').lower()=='true','outbound':False},'discovery':{'provider':'OpenStreetMap','radius_enabled':radius_discovery_enabled(),'connected':True,'note':'Publiczne wpisy wymagają weryfikacji; nie stanowią zgody na kontakt.'}}
+    return {'sales_workflow':{'enabled':__import__('backend.sales_workflow',fromlist=['enabled']).enabled(),'outbound':False},'instagram':meta,'google_calendar':{'connected':False,'mode':'manual_link','local_planner_enabled':visit_planner_enabled()},'livespace':{'connected':False,'mode':'adapter_schema_ready'},'agent':{'mode':'openai' if os.getenv('AI_PAID_PROCESSING_APPROVED','false').lower()=='true' and os.getenv('OPENAI_API_KEY') else 'rules','qualification_enabled':os.getenv('AGENT_V2_ENABLED','false').lower()=='true','processing_paused':agent_processing_paused(),'outbound':False},'discovery':{'provider':'OpenStreetMap','radius_enabled':radius_discovery_enabled(),'connected':True,'note':'Publiczne wpisy wymagają weryfikacji; nie stanowią zgody na kontakt.'}}
 @app.post('/api/agent/jobs',status_code=202)
 def queue_job(payload:JobIn,user=Depends(current),db=Depends(database)):
     from backend.contact_guard import lock_contact
@@ -350,6 +351,7 @@ def queue_job(payload:JobIn,user=Depends(current),db=Depends(database)):
     if salon.status=='do_not_contact' or opted_out: raise HTTPException(409,'Salon ma zablokowany kontakt')
     pending=db.scalar(select(Job).where(Job.salon_id==salon.id,Job.status.in_(['queued','running'])))
     if pending: raise HTTPException(409,'Analiza salonu już oczekuje')
+    if agent_processing_paused(): raise HTTPException(503,'Przetwarzanie analiz jest wstrzymane. Spróbuj po wznowieniu.')
     job=Job(id=uid(),salon_id=salon.id,user_id=user.id,evidence=payload.evidence); db.add(job); db.commit(); return serial(job)
 @app.get('/api/agent/jobs')
 def jobs(user=Depends(current),db=Depends(database)):
