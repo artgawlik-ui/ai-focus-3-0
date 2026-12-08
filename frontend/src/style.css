@@ -7,3 +7,17 @@
 @media print{.sidebar,.topbar,.page-heading>.primary,button,footer{display:none!important}.main{margin:0}.app{display:block}main{padding:0}.card,.kpi{break-inside:avoid}.kpi-grid{grid-template-columns:repeat(4,1fr)}.dashboard-grid{grid-template-columns:1fr}body{background:white}}
 
 .promo-decoration{opacity:.45;color:#c9d7a8;font-family:Arial,sans-serif}.agent-promo h2,.agent-promo p{position:relative;z-index:1}
+
+/* Pin portrait navigation to the viewport, clear of the standalone iOS status bar. */
+.sidebar-close.icon-btn{display:none}
+@media(max-width:640px){
+ .app{--focus-mobile-bar-height:calc(64px + var(--focus-safe-top,env(safe-area-inset-top,0px)))}
+ .main{padding-top:var(--focus-mobile-bar-height)}
+ .topbar{position:fixed;inset:0 0 auto;height:var(--focus-mobile-bar-height);padding-top:var(--focus-safe-top,env(safe-area-inset-top,0px))}
+ .topbar .mobile-menu{flex:none;min-width:44px;min-height:44px;gap:6px;padding:8px 10px;background:#edf3e7;color:#244c37;font-weight:650;font-size:12px}
+ .topbar .breadcrumb{min-width:0;white-space:nowrap}
+ .topbar .breadcrumb strong{min-width:0}
+ .sidebar{width:min(280px,100%);overflow-y:auto;overscroll-behavior:contain;padding-top:calc(12px + var(--focus-safe-top,env(safe-area-inset-top,0px)));padding-bottom:var(--focus-safe-bottom,env(safe-area-inset-bottom,0px));visibility:hidden}
+ .sidebar.open{visibility:visible}
+ .sidebar-close.icon-btn{display:inline-flex;margin-left:auto;min-width:44px;min-height:44px}
+}
