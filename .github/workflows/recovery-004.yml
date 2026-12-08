@@ -1,0 +1,58 @@
+name: Recovery 004 rehearsal
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/recovery-004.yml'
+      - 'tests/recovery_004.py'
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SOURCE_COMMIT: cf88fc405d1662b279ae29d51809f37ee2254923
+      IMAGE_ID: sha256:c72d23d0bd8a4e23ba89332f365157c39a7709bb8b4723706876d65136f3dbb0
+      ARCHIVE_SHA256: a963c7feb68265a4f357aad1e24cb626130c4800dbe400b8a2ab80fcec45f1fe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47995852190
+          name: rollback-004-image-archive
+          path: ${{ runner.temp }}/rollback-004-archive
+      - name: Verify the exact archive from PR 76 and load without rebuilding
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/rollback-004-archive"
+          test "$(cat SHA256SUMS)" = "$ARCHIVE_SHA256  rollback-004-image.tar.gz"
+          sha256sum --strict --check SHA256SUMS
+          if docker image inspect "$IMAGE_ID" >/dev/null 2>&1; then
+            echo 'Expected image is already present before import' >&2
+            exit 1
+          fi
+          docker load --input rollback-004-image.tar.gz
+          test "$(docker image inspect --format '{{.Id}}' focus-rollback-004:ci)" = "$IMAGE_ID"
+      - name: Rehearse database and read-only CRM recovery
+        run: |
+          set -euo pipefail
+          fixtures="$RUNNER_TEMP/rollback-fixtures"
+          mkdir -p "$fixtures"
+          git archive d15265b26524d594bdbcb4bc6b63fcbc398a1424 migrations alembic.ini | tar -x -C "$fixtures"
+          docker pull postgres:17
+          python3 -m tests.recovery_004 --legacy-dir "$fixtures" --results test-results/recovery-004.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recovery-004-evidence
+          path: test-results/recovery-004.json
+          retention-days: 30
