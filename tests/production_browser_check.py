@@ -100,11 +100,20 @@ with sync_playwright() as p:
         if isolated and label == 'webkit-iphone':
             # A repeated activation of an OPEN control must not close the menu.
             menu = page.get_by_label('Otwórz menu', exact=True)
+            expect(menu).to_have_text('Menu')
+            before = menu.bounding_box()
+            assert before['height'] >= 44 and before['y'] >= 0
+            assert page.locator('.topbar').evaluate('(bar) => getComputedStyle(bar).position') == 'fixed'
+            page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+            assert abs(menu.bounding_box()['y'] - before['y']) <= 1
+            page.evaluate('window.scrollTo(0, 0)')
             menu.press('Enter')
             expect(menu).to_have_attribute('aria-expanded', 'true')
             menu.press('Enter')
             expect(menu).to_have_attribute('aria-expanded', 'true')
             expect(page.locator('#focus-main-navigation')).to_have_class('sidebar open')
+            page.get_by_label('Zamknij menu', exact=True).tap()
+            expect(menu).to_have_attribute('aria-expanded', 'false')
         dashboard_capture=capture_page(page,'test-results/'+label+'-production-dashboard.png')
         if label=='webkit-iphone':open_mobile_menu(page, page.get_by_role('button',name='Baza salonów',exact=True), label+'-nav-1')
         page.get_by_role('button',name='Baza salonów',exact=True).click()
