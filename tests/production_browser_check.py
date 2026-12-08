@@ -5,6 +5,7 @@ from urllib.parse import urlsplit,parse_qs,urlencode
 from playwright.sync_api import sync_playwright,expect
 from scripts.local_test_policy import local_origin
 from tests.browser_capture import capture_page,screenshot_probe
+from tests.browser_appointment_timezone import check_upcoming_visit_timezone
 origin=local_origin()
 isolated=origin.startswith('http://127.0.0.1:')
 credentials=json.loads(Path(os.environ['FOCUS_TEST_CREDENTIAL_FILE']).read_text())
@@ -82,6 +83,8 @@ with sync_playwright() as p:
     if isolated and not os.getenv('CI') and os.getenv('FOCUS_TEST_LOCAL_CHROMIUM_ONLY')=='true':cases=cases[:1]
     for label,engine,options,executable in cases:
         browser=engine.launch(executable_path=executable if Path(executable).exists() else None,headless=True,args=['--no-sandbox'] if label.startswith('chromium') else [])
+        if isolated and label == 'chromium-desktop':
+            check_upcoming_visit_timezone(browser, origin, credentials)
         context=browser.new_context(**options)
         capture_regression=screenshot_probe(context,label,'test-results')
         page=context.new_page();errors=[];native_metrics={}
