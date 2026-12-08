@@ -85,7 +85,7 @@ with sync_playwright() as p:
         browser=engine.launch(executable_path=executable if Path(executable).exists() else None,headless=True,args=['--no-sandbox'] if label.startswith('chromium') else [])
         if isolated and label == 'chromium-desktop':
             check_upcoming_visit_timezone(browser, origin, credentials)
-        context=browser.new_context(**options)
+        context=browser.new_context(**{**options, **({'timezone_id': 'America/Los_Angeles' if label.startswith('chromium') else 'Europe/Warsaw'} if isolated else {})})
         capture_regression=screenshot_probe(context,label,'test-results')
         page=context.new_page();errors=[];native_metrics={}
         page.on('pageerror',lambda err:errors.append(str(err)))
@@ -174,8 +174,11 @@ with sync_playwright() as p:
             dialog.locator('select[name="salon_id"]').select_option(label='[TEST] Salon promień '+label+' · Głogów')
             assert dialog.get_by_label('Czas trwania (minuty)',exact=True).input_value()=='20'
             hour='10' if label.startswith('chromium') else '12'
-            dialog.get_by_label('Termin (strefa urządzenia)',exact=True).fill('2027-03-29T'+hour+':00')
-            dialog.get_by_role('button',name='Zapisz wizytę',exact=True).click()
+            dialog.get_by_label('Termin (czas Warszawy)',exact=True).fill('2027-03-29T'+hour+':00')
+            with page.expect_response(lambda response: response.url == origin+'/api/appointments' and response.request.method == 'POST') as creation:
+                dialog.get_by_role('button',name='Zapisz wizytę',exact=True).click()
+            assert creation.value.status == 201
+            assert creation.value.json()['starts_at'] == f'2027-03-29T{int(hour)-2:02}:00:00+00:00'
             page.get_by_role('status').filter(has_text='Plan wizyt został zapisany').wait_for()
             card=page.locator('.visit-card').filter(has=page.get_by_role('heading',name='[TEST] Salon promień '+label,exact=True))
             card.get_by_text('Propozycja',exact=True).wait_for()
@@ -189,11 +192,15 @@ with sync_playwright() as p:
             card.get_by_role('link',name='Nawiguj do sprawdzonego adresu').wait_for()
             card.get_by_role('button',name='Zmień wizytę',exact=True).click()
             dialog=page.get_by_role('dialog')
-            dialog.get_by_label('Termin (strefa urządzenia)',exact=True).fill('2027-03-29T'+hour+':30')
+            expect(dialog.get_by_label('Termin (czas Warszawy)',exact=True)).to_have_value('2027-03-29T'+hour+':00')
+            dialog.get_by_label('Termin (czas Warszawy)',exact=True).fill('2027-03-29T'+hour+':30')
             dialog.get_by_label('Czas trwania (minuty)',exact=True).fill('15')
             dialog.get_by_label('Status wizyty',exact=True).select_option('confirmed')
             dialog.get_by_label('Klient uzgodnił termin',exact=False).check()
-            dialog.get_by_role('button',name='Zapisz wizytę',exact=True).click()
+            with page.expect_response(lambda response: response.url.startswith(origin+'/api/appointments/') and response.request.method == 'PATCH') as change:
+                dialog.get_by_role('button',name='Zapisz wizytę',exact=True).click()
+            assert change.value.status == 200
+            assert change.value.json()['starts_at'] == f'2027-03-29T{int(hour)-2:02}:30:00+00:00'
             card.get_by_text('Potwierdzona',exact=True).wait_for()
             card.get_by_role('button',name='Odwołaj wizytę',exact=True).click()
             card.get_by_text('Anulowana',exact=True).wait_for()
