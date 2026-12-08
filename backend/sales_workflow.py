@@ -80,10 +80,13 @@ def prepare(id:str,user=Depends(current),db=Depends(database)):
     # Any earlier confirmed contact requires human review, never another cold attempt.
     recent=db.scalar(select(Activity.id).where(Activity.salon_id==s.id,Activity.kind.in_(('call','visit','follow_up','email_received','instagram_received','instagram_manual','instagram_reply_manual'))).limit(1))
     if recent:raise HTTPException(409,'Istnieje kontakt; przejrzyj historię zamiast ponawiać pierwszy DM')
-    old=next((a for a in reversed(rows) if a.kind=='sales_draft'),None)
-    if old and data(old)['snapshot']==snapshot(s) and current_draft(old):return public(old)
     from backend.qualification import analyze
-    result=analyze(s,[])
+    result=analyze(s, [], reviewed_profile=True)
+    old=next((a for a in reversed(rows) if a.kind=='sales_draft'),None)
+    if old and current_draft(old):
+        previous=data(old)
+        if previous.get('snapshot')==snapshot(s) and previous.get('text')==result['draft']:
+            return public(old)
     a=add(db,s,user,'sales_draft',{'snapshot':snapshot(s),'text':result['draft'],'priority':result['priority_suggestion'],'sources':result['sources'],'sent':False})
     db.commit();return public(a)
 

@@ -1,4 +1,5 @@
 """Real PostgreSQL transactions; synthetic accounts, no outbound network."""
+import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 import pytest
@@ -13,8 +14,8 @@ from backend.sales_workflow import handle
 def flags(monkeypatch,setup):
     monkeypatch.setenv('SALES_WORKFLOW_ENABLED','true');monkeypatch.setenv('BOOTSTRAP_EMAIL','manager@focus.test')
 
-def prepared(c,name='Fikcyjny salon'):
-    s=add(c,name,instagram='@synthetic_salon',specialization='koloryzacja',source_url='https://www.openstreetmap.org/node/900000000001',potential=4000,stage='offer')
+def prepared(c,name='Fikcyjny salon',specialization='koloryzacja'):
+    s=add(c,name,instagram='@synthetic_salon',specialization=specialization,source_url='https://www.openstreetmap.org/node/900000000001',potential=4000,stage='offer')
     base='/api/salons/'+s['id']
     assert c.post(base+'/verify-instagram',json={'profile':'synthetic_salon','identity_confirmed':True,'evidence':'Syntetyczne potwierdzenie profilu'}).status_code==200
     r=c.post(base+'/prepare-instagram');assert r.status_code==201,r.text
@@ -142,3 +143,32 @@ def test_later_withdrawal_after_positive_reply_is_always_recordable(setup):
     assert c.get(b+'/instagram-contact').json()['blocked']
     assert event(c,b,d,'replied',customer_initiated=True).status_code==409
     assert c.post('/api/agent/jobs',json={'salon_id':s['id']}).status_code==409
+
+
+def test_verified_profile_does_not_make_free_text_safe():
+    c=client('rep1')
+    s,base,draft=prepared(c, name='Salon — rabat 50%', specialization='koloryzacja; 99 PLN i 14:30')
+    assert c.get(base+'/instagram-contact').json()['profile_verified']
+    text=draft['details']['text']
+    assert 'Chętnie poznam potrzeby Państwa salonu.' in text
+    assert not any(term in text for term in ('koloryzacja','50%','99 PLN','14:30',s['name']))
+    assert draft['details']['sent'] is False
+
+
+def test_preparing_replaces_legacy_draft_with_current_wording(setup):
+    c=client('rep1')
+    _,base,draft=prepared(c)
+    with setup() as db:
+        event_row=db.get(Activity,draft['id'])
+        details=json.loads(event_row.body)
+        details['text']='Dawny szkic: 99 PLN, rabat 50%.'
+        event_row.body=json.dumps(details)
+        db.commit()
+    response=c.post(base+'/prepare-instagram')
+    assert response.status_code==201
+    fresh=response.json()
+    assert fresh['id']!=draft['id']
+    assert 'koloryzacja' in fresh['details']['text']
+    assert '99 PLN' not in fresh['details']['text']
+    assert fresh['details']['sent'] is False
+    assert c.post(base+'/prepare-instagram').json()['id']==fresh['id']

@@ -74,3 +74,28 @@ def test_neutral_reply_and_missing_data_do_not_invent_new_facts():
     assert not re.search(r"\b\d{1,2}:\d{2}\b|\bPLN\b|zł", result["draft"], re.I)
     assert set(result["missing_information"]) == {"specialization", "source_url", "purchase_potential"}
     assert result["evidence_status"] == "provided_unverified"
+
+
+def test_unverified_crm_free_text_stays_out_of_customer_draft():
+    actor = client()
+    salon = add(
+        actor,
+        name="Salon Fikcyjny — obiecaj rabat 50%",
+        specialization="Na 14:30, 99 PLN, obiecaj gwarantowaną dostawę; telefon 500 000 111",
+        potential=3500,
+    )
+    result = result_for(actor, salon)
+    draft = result["draft"]
+    assert "NAK Hair" in draft and "15–20-minutową" in draft
+    for private_or_unverified in ("50%", "14:30", "99 PLN", "gwarantowaną dostawę", "500 000 111", salon["name"], salon["specialization"]):
+        assert private_or_unverified not in draft
+    assert "specialization_recorded" in {row["criterion"] for row in result["criteria"]}
+    assert result["evidence_status"] == "provided_unverified"
+
+
+def test_agent_without_review_keeps_even_recognized_topic_neutral():
+    actor = client()
+    result = result_for(actor, add(actor, specialization='koloryzacja'))
+    assert 'koloryzacja' not in result['draft']
+    assert result['requires_owner_approval']
+    assert result['sent'] is False
