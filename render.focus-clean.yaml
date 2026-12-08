@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+# Draft only. Use this file in a new Blueprint; never sync the legacy Blueprint.
+previews:
+  generation: 'off'
+services:
+  - type: web
+    name: focus-3-clean-crm
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    autoDeployTrigger: 'off'
+    healthCheckPath: /api/health
+    dockerCommand: python -m scripts.start_clean_render
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_ORIGIN
+        fromService:
+          type: web
+          name: focus-3-clean-crm
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: DATABASE_URL
+        fromDatabase:
+          name: focus-3-clean-pg
+          property: connectionString
+      - key: BOOTSTRAP_EMAIL
+        sync: false
+      - key: BOOTSTRAP_PASSWORD
+        sync: false
+      - key: FOCUS_CALENDAR_SCHEMA_ENABLED
+        value: 'true'
+      - key: FOCUS_CALENDAR_ENABLED
+        value: 'true'
+      - key: VISIT_PLANNER_ENABLED
+        value: 'true'
+      - key: SALES_WORKFLOW_ENABLED
+        value: 'true'
+      - key: WORKER_PAUSED
+        value: 'true'
+      - key: META_ENABLED
+        value: 'false'
+      - key: AGENT_V2_ENABLED
+        value: 'false'
+      - key: AI_PAID_PROCESSING_APPROVED
+        value: 'false'
+      - key: GOOGLE_SCHEMA_ENABLED
+        value: 'false'
+      - key: GOOGLE_CALENDAR_ENABLED
+        value: 'false'
+      - key: GOOGLE_CALENDAR_WRITE_ENABLED
+        value: 'false'
+      - key: DISCOVERY_RADIUS_ENABLED
+        value: 'false'
+      - key: FOCUS_RETENTION_ENABLED
+        value: 'false'
+      - key: OFFSITE_BACKUP_ENABLED
+        value: 'false'
+databases:
+  - name: focus-3-clean-pg
+    databaseName: focus3_clean_crm
+    user: focus3_clean_app
+    plan: basic-256mb
+    region: frankfurt
+    postgresMajorVersion: "17"
+    diskSizeGB: 1
+    storageAutoscalingEnabled: false
+    ipAllowList: []
