@@ -91,3 +91,11 @@ def test_unverified_crm_free_text_stays_out_of_customer_draft():
         assert private_or_unverified not in draft
     assert "specialization_recorded" in {row["criterion"] for row in result["criteria"]}
     assert result["evidence_status"] == "provided_unverified"
+
+
+def test_agent_without_review_keeps_even_recognized_topic_neutral():
+    actor = client()
+    result = result_for(actor, add(actor, specialization='koloryzacja'))
+    assert 'koloryzacja' not in result['draft']
+    assert result['requires_owner_approval']
+    assert result['sent'] is False
