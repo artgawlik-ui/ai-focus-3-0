@@ -97,6 +97,21 @@ with sync_playwright() as p:
         if isolated:
             page.get_by_label('Centrum pracy Focus',exact=True).get_by_role('heading',name='Zadania i wynik kontaktu',exact=True).wait_for()
             expect(page.locator('[aria-busy=true]')).to_have_count(0)
+            trigger = page.get_by_role('button', name='Dodaj salon', exact=True)
+            trigger.press('Enter')
+            dialog = page.get_by_role('dialog', name='Nowy salon', exact=True)
+            close = dialog.get_by_role('button', name='Zamknij', exact=True)
+            expect(close).to_be_focused()
+            for key in ('Shift+Tab', 'Tab', 'Tab', 'Shift+Tab'):
+                page.keyboard.press(key)
+                assert dialog.evaluate('(el) => el.contains(document.activeElement)')
+            page.keyboard.press('Escape')
+            expect(dialog).to_be_hidden()
+            expect(trigger).to_be_focused()
+            trigger.press('Enter')
+            close.click()
+            expect(dialog).to_be_hidden()
+            expect(trigger).to_be_focused()
         if isolated and label == 'webkit-iphone':
             # A repeated activation of an OPEN control must not close the menu.
             menu = page.get_by_label('Otwórz menu', exact=True)
