@@ -27,6 +27,9 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    outputs:
+      image_id: ${{ steps.archive.outputs.image_id }}
+      archive_sha256: ${{ steps.archive.outputs.archive_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,8 +53,104 @@ jobs:
         run: |
           python3 -m tests.rollback_container_004 --image focus-rollback-004:ci \
             --legacy-dir "$RUNNER_TEMP/rollback-fixtures" --results test-results/rollback-004-image.json
+      - name: Export the image that passed the smoke test
+        id: archive
+        run: |
+          set -euo pipefail
+          archive_dir="$RUNNER_TEMP/rollback-004-archive"
+          mkdir -p "$archive_dir"
+          image_id=$(python3 - <<'PY'
+          import json, re, subprocess
+          from pathlib import Path
+          report = json.loads(Path('test-results/rollback-004-image.json').read_text())
+          assert report['container_runtime'] == report['cleanup'] == 'PASS'
+          assert report['tested_checkout_commit'] == subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          assert re.fullmatch(r'sha256:[0-9a-f]{64}', report['image_id'])
+          print(report['image_id'])
+          PY
+          )
+          tag=focus-rollback-004:ci
+          test "$(docker image inspect --format '{{.Id}}' "$tag")" = "$image_id"
+          docker save "$tag" | gzip -n > "$archive_dir/rollback-004-image.tar.gz"
+          archive_sha256=$(sha256sum "$archive_dir/rollback-004-image.tar.gz" | cut -d ' ' -f 1)
+          cp test-results/rollback-004-image.json "$archive_dir/original-smoke.json"
+          printf '%s  rollback-004-image.tar.gz\n' "$archive_sha256" > "$archive_dir/SHA256SUMS"
+          printf 'image_id=%s\narchive_sha256=%s\n' "$image_id" "$archive_sha256" >> "$GITHUB_OUTPUT"
+          printf 'Archived image %s\nArchive SHA-256 %s\n' "$image_id" "$archive_sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rollback-004-image-archive
+          path: ${{ runner.temp }}/rollback-004-archive/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: rollback-004-image-evidence
           path: test-results/rollback-004-image.json
+
+  restore-image:
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rollback-004-image-archive
+          path: ${{ runner.temp }}/rollback-004-archive
+      - name: Verify the archive and load the original image without rebuilding
+        env:
+          EXPECTED_IMAGE_ID: ${{ needs.smoke.outputs.image_id }}
+          EXPECTED_ARCHIVE_SHA256: ${{ needs.smoke.outputs.archive_sha256 }}
+        run: |
+          set -euo pipefail
+          archive_dir="$RUNNER_TEMP/rollback-004-archive"
+          archive="$archive_dir/rollback-004-image.tar.gz"
+          test "$(sha256sum "$archive" | cut -d ' ' -f 1)" = "$EXPECTED_ARCHIVE_SHA256"
+          test "$(cat "$archive_dir/SHA256SUMS")" = "$EXPECTED_ARCHIVE_SHA256  rollback-004-image.tar.gz"
+          if docker image inspect "$EXPECTED_IMAGE_ID" > /dev/null 2>&1; then
+            echo 'Expected image is already present before import' >&2
+            exit 1
+          fi
+          docker load --input "$archive"
+          test "$(docker image inspect --format '{{.Id}}' focus-rollback-004:ci)" = "$EXPECTED_IMAGE_ID"
+          printf 'Verified archive SHA-256 %s\nLoaded matching image %s\n' "$EXPECTED_ARCHIVE_SHA256" "$EXPECTED_IMAGE_ID"
+      - name: Run the restored image and compare it with the original smoke test
+        env:
+          EXPECTED_IMAGE_ID: ${{ needs.smoke.outputs.image_id }}
+          EXPECTED_ARCHIVE_SHA256: ${{ needs.smoke.outputs.archive_sha256 }}
+        run: |
+          set -euo pipefail
+          legacy=d15265b26524d594bdbcb4bc6b63fcbc398a1424
+          mkdir -p "$RUNNER_TEMP/rollback-fixtures"
+          git archive "$legacy" migrations alembic.ini | tar -x -C "$RUNNER_TEMP/rollback-fixtures"
+          docker pull postgres:17
+          python3 -m tests.rollback_container_004 --image "$EXPECTED_IMAGE_ID" \
+            --legacy-dir "$RUNNER_TEMP/rollback-fixtures" --results test-results/rollback-004-restored.json
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          original_path = Path(os.environ['RUNNER_TEMP'], 'rollback-004-archive', 'original-smoke.json')
+          original = json.loads(original_path.read_text())
+          result_path = Path('test-results/rollback-004-restored.json')
+          restored = json.loads(result_path.read_text())
+          for field in ('image_id', 'tested_checkout_commit', 'legacy_api_commit', 'schema', 'postgres_major', 'checks'):
+              assert original[field] == restored[field], field
+          assert restored['image_id'] == os.environ['EXPECTED_IMAGE_ID']
+          restored.update(archive_sha256=os.environ['EXPECTED_ARCHIVE_SHA256'],
+                          archive_verified=True, restored_without_rebuild=True)
+          result_path.write_text(json.dumps(restored, indent=2) + '\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rollback-004-restored-evidence
+          path: test-results/rollback-004-restored.json
+          retention-days: 30
