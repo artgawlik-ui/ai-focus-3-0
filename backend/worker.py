@@ -24,6 +24,8 @@ def authorized_salon(db, job, final=False):
     return salon
 
 def run_once():
+    from backend.worker_control import paused
+    if paused():return False
     with Session() as db:
         # Recover interrupted runs; completed job writes and activity are one transaction.
         cutoff=(datetime.now(timezone.utc)-timedelta(minutes=5)).isoformat()
