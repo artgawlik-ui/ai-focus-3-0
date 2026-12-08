@@ -2,6 +2,7 @@ import io, os, json, secrets, uuid, logging, hashlib, unicodedata
 from datetime import datetime, timezone, timedelta, date
 from pathlib import Path
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 from fastapi import FastAPI, Depends, HTTPException, Request, Response, UploadFile, File, Query
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -206,7 +207,6 @@ def appointments(day:str='',user=Depends(current),db=Depends(database),days:int=
         try: date.fromisoformat(day)
         except ValueError: raise HTTPException(422,'Nieprawidłowy dzień')
         # Europe/Warsaw day boundaries, including DST.
-        from zoneinfo import ZoneInfo
         start=datetime.combine(date.fromisoformat(day),datetime.min.time(),ZoneInfo('Europe/Warsaw'))
         stmt=stmt.where(Appointment.starts_at>=start.astimezone(timezone.utc).isoformat(),Appointment.starts_at<(start+timedelta(days=days)).astimezone(timezone.utc).isoformat())
     if response is not None:
@@ -313,7 +313,9 @@ def routes(day:str,user=Depends(current),db=Depends(database),representative_id:
 @app.get('/api/dashboard')
 def dashboard(days:int=Query(30,ge=1,le=366),user=Depends(current),db=Depends(database)):
     salons=list(db.scalars(scope(select(Salon),user))); ids=[s.id for s in salons]
-    cutoff=(datetime.now(timezone.utc)-timedelta(days=days)).isoformat()
+    current_time=datetime.now(timezone.utc)
+    cutoff=(current_time-timedelta(days=days)).isoformat()
+    warsaw_today=current_time.astimezone(ZoneInfo("Europe/Warsaw")).date().isoformat()
     activities=list(db.scalars(select(Activity).where(Activity.salon_id.in_(ids),Activity.created_at>=cutoff)))
     pipeline={stage:sum(s.stage==stage for s in salons) for stage in ['new','contacted','discovery','offer','negotiation','won','lost']}
     weights={'new':.05,'contacted':.1,'discovery':.25,'offer':.5,'negotiation':.75,'won':1,'lost':0}
@@ -323,7 +325,7 @@ def dashboard(days:int=Query(30,ge=1,le=366),user=Depends(current),db=Depends(da
         MetaConversation.salon_id == Salon.id, MetaConversation.opted_out == 1
     ).exists()
     due_query = scope(select(Salon).where(
-        Salon.next_contact != '', Salon.next_contact <= date.today().isoformat(),
+        Salon.next_contact != '', Salon.next_contact <= warsaw_today,
         Salon.status != 'do_not_contact', ~recorded_optout,
     ), user)
     due = [serial(s) for s in db.scalars(due_query)]
